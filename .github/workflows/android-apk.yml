@@ -104,16 +104,26 @@ jobs:
           emulator-boot-timeout: 900
           script: |
             set -euo pipefail
-            APK="GuitarMaster/app/build/outputs/apk/debug/app-debug.apk"
-            PKG="$(aapt dump badging "$APK" | sed -n "s/^package: name='\\([^']*\\)'.*/\\1/p")"
-            ACT="$(aapt dump badging "$APK" | sed -n "s/^launchable-activity: name='\\([^']*\\)'.*/\\1/p")"
+            APK="$GITHUB_WORKSPACE/GuitarMaster/app/build/outputs/apk/debug/app-debug.apk"
+            AAPT="$ANDROID_HOME/build-tools/34.0.0/aapt"
+            echo "Workspace: $GITHUB_WORKSPACE"
+            echo "Checking APK: $APK"
+            test -s "$APK"
+            test -x "$AAPT"
+            ls -lh "$APK"
+            BADGING="$("$AAPT" dump badging "$APK")"
+            printf '%s\\n' "$BADGING"
+            PKG="$(printf '%s\\n' "$BADGING" | sed -n "s/^package: name='\\([^']*\\)'.*/\\1/p")"
+            ACT="$(printf '%s\\n' "$BADGING" | sed -n "s/^launchable-activity: name='\\([^']*\\)'.*/\\1/p")"
             test -n "$PKG"
             test -n "$ACT"
+            adb wait-for-device
             adb install -r "$APK"
             adb shell am start -n "$PKG/$ACT"
             sleep 12
             adb shell pidof "$PKG" >/dev/null
             echo "Guitar installed and launched successfully: $PKG/$ACT"
+
 
       - name: Upload verified debug APK
         uses: actions/upload-artifact@v4
