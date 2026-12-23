@@ -1,0 +1,101 @@
+name: Build Guitar APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Extract Android project
+        run: |
+          set -euo pipefail
+          unzip -q GuitarMaster-stage2.zip -d GuitarMaster
+          cd GuitarMaster
+          echo "Project files:"
+          find . -maxdepth 4 -type f | sort | head -100
+          echo "Root Gradle configuration:"
+          cat build.gradle.kts
+          cat settings.gradle.kts
+          echo "App Gradle configuration:"
+          cat app/build.gradle.kts
+          echo "Bundled workflow:"
+          cat .github/workflows/apk.yml
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        run: |
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Run unit tests and build debug APK
+        working-directory: GuitarMaster
+        run: |
+          set -euo pipefail
+          gradle --no-daemon --stacktrace testDebugUnitTest
+          gradle --no-daemon --stacktrace assembleDebug
+          test -s app/build/outputs/apk/debug/app-debug.apk
+          aapt dump badging app/build/outputs/apk/debug/app-debug.apk
+          sha256sum app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Install and launch on Android 14 emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          emulator-boot-timeout: 900
+          script: |
+            set -euo pipefail
+            APK="GuitarMaster/app/build/outputs/apk/debug/app-debug.apk"
+            PKG="$(aapt dump badging "$APK" | sed -n "s/^package: name='\\([^']*\\)'.*/\\1/p")"
+            ACT="$(aapt dump badging "$APK" | sed -n "s/^launchable-activity: name='\\([^']*\\)'.*/\\1/p")"
+            test -n "$PKG"
+            test -n "$ACT"
+            adb install -r "$APK"
+            adb shell am start -n "$PKG/$ACT"
+            sleep 12
+            adb shell pidof "$PKG" >/dev/null
+            echo "Guitar installed and launched successfully: $PKG/$ACT"
+
+      - name: Upload verified debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: guitar-master-verified-apk
+          path: GuitarMaster/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload build diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: guitar-build-diagnostics
+          path: |
+            GuitarMaster/**/build/reports/**
+            GuitarMaster/**/build/outputs/**
+          if-no-files-found: ignore
+          retention-days: 7
